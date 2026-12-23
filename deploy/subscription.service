@@ -1,0 +1,26 @@
+[Unit]
+Description=Subscription manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=subscription
+Group=subscription
+WorkingDirectory=/opt/apps/subscription/current
+ExecStart=/usr/bin/python3 /opt/apps/subscription/current/server.py
+Environment=PORT=4502
+Environment=SUB_ORIGIN=https://subscription.liyucheng.me
+Environment=SUB_DB=/var/lib/subscription/subscription.sqlite3
+EnvironmentFile=/etc/subscription.env
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=400M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/subscription
+
+[Install]
+WantedBy=multi-user.target

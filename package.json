@@ -1,0 +1,6 @@
+{
+  "name": "502_subscription-manager",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test tests/calc.test.mjs" }
+}

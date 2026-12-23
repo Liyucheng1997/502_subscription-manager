@@ -1,0 +1,37 @@
+name: Test and deploy subscription
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: subscription-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Test recognition, accounts and data isolation
+        run: python -m unittest discover -s tests -v
+      - name: Test billing cycle maths
+        run: node --test tests/calc.test.mjs
+      - name: Configure SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.SUB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SUB_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+      - name: Deploy exact tested commit
+        env:
+          DEPLOY_HOST: ${{ secrets.SUB_DEPLOY_HOST }}
+        run: |
+          git archive --format=tar.gz HEAD | ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/deploy "$DEPLOY_HOST" "deploy $GITHUB_SHA"

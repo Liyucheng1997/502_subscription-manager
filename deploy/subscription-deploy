@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+if [[ ! "${SSH_ORIGINAL_COMMAND:-}" =~ ^deploy\ ([0-9a-f]{40})$ ]]; then
+  echo 'Only deploy <commit SHA> is accepted' >&2
+  exit 1
+fi
+sha="${BASH_REMATCH[1]}"
+base=/opt/apps/subscription
+exec 9>"$base/deploy.lock"
+flock -w 180 9
+release="$base/releases/$sha"
+if [[ -e "$release" ]]; then
+  echo 'Release already exists; use a new commit to deploy' >&2
+  exit 1
+fi
+mkdir -p "$release"
+tar -xz --no-same-owner -f - -C "$release"
+python3 -m unittest discover -s "$release/tests" -v
+python3 -m py_compile "$release"/*.py
+old="$(readlink -f "$base/current" || true)"
+ln -s "$release" "$base/current.next"
+mv -Tf "$base/current.next" "$base/current"
+sudo /usr/bin/systemctl restart subscription.service
+for attempt in {1..20}; do
+  if curl -fsS http://127.0.0.1:4502/api/health; then
+    echo "Deployed $sha"
+    # Keep the 3 newest releases; never remove the one now running.
+    current="$(readlink -f "$base/current")"
+    ls -1dt "$base"/releases/*/ | tail -n +4 | while read -r dir; do
+      dir="${dir%/}"
+      if [[ "$dir" != "$current" ]]; then rm -rf -- "$dir"; fi
+    done || true
+    exit 0
+  fi
+  sleep 1
+done
+if [[ -n "$old" && -d "$old" ]]; then
+  ln -s "$old" "$base/current.rollback"
+  mv -Tf "$base/current.rollback" "$base/current"
+  sudo /usr/bin/systemctl restart subscription.service
+fi
+echo 'Health check failed; previous release restored' >&2
+exit 1

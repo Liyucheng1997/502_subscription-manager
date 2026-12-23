@@ -1,0 +1,9 @@
+.claude/
+__pycache__/
+*.pyc
+.env
+data/
+*.sqlite*
+*.tar.gz
+test-results/
+node_modules/

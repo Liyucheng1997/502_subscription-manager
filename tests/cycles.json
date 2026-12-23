@@ -1,0 +1,13 @@
+[
+  {"anchor": "2026-01-31", "unit": "month", "every": 1, "from": "2026-02-01", "next": "2026-02-28"},
+  {"anchor": "2026-01-31", "unit": "month", "every": 1, "from": "2026-03-01", "next": "2026-03-31"},
+  {"anchor": "2026-12-05", "unit": "month", "every": 1, "from": "2026-12-05", "next": "2026-12-05"},
+  {"anchor": "2026-12-05", "unit": "month", "every": 1, "from": "2026-12-06", "next": "2027-01-05"},
+  {"anchor": "2024-02-29", "unit": "year", "every": 1, "from": "2026-12-23", "next": "2027-02-28"},
+  {"anchor": "2024-02-29", "unit": "year", "every": 1, "from": "2027-03-01", "next": "2028-02-29"},
+  {"anchor": "2026-11-15", "unit": "month", "every": 3, "from": "2026-12-23", "next": "2027-02-15"},
+  {"anchor": "2026-12-01", "unit": "week", "every": 2, "from": "2026-12-23", "next": "2026-12-29"},
+  {"anchor": "2026-12-20", "unit": "day", "every": 10, "from": "2026-12-23", "next": "2026-12-30"},
+  {"anchor": "2027-03-10", "unit": "month", "every": 1, "from": "2026-12-23", "next": "2027-03-10"},
+  {"anchor": "2016-08-31", "unit": "month", "every": 1, "from": "2027-02-02", "next": "2027-02-28"}
+]

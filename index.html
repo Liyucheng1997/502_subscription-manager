@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>订阅管家</title>
+  <meta name="description" content="自动识别各处的订阅，知道每一笔什么时候扣、扣多少。">
+  <meta name="theme-color" content="#f5f5f7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="订阅管家">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <script>
+    (function () {
+      var t = 'auto';
+      try {
+        t = localStorage.getItem('sub:theme') || 'auto';
+        var scale = Number(localStorage.getItem('sub:scale'));
+        if (scale >= 50 && scale <= 150) document.documentElement.style.setProperty('--page-scale', scale / 100);
+      } catch (e) {}
+      if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+      if (t === 'dark') document.querySelector('meta[name="theme-color"]').content = '#000000';
+    })();
+  </script>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <section id="auth-screen" class="auth-screen" aria-label="账号登录" hidden>
+    <div class="auth-brand"><img src="icons/icon-192.png" width="64" height="64" alt=""><h1>订阅管家</h1><p>哪天扣、扣多少，都替你记着。</p></div>
+    <form id="auth-form" class="card auth-card">
+      <h2 id="auth-heading">登录</h2>
+      <label for="auth-username">账号</label>
+      <input class="input" id="auth-username" name="username" autocomplete="username" autocapitalize="none" minlength="3" maxlength="32" required placeholder="3–32 位中文、字母或数字">
+      <label for="auth-password">密码</label>
+      <input class="input" id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required placeholder="至少 8 位">
+      <div id="auth-confirm-wrap" hidden>
+        <label for="auth-confirm">确认密码</label>
+        <input class="input" id="auth-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="再输入一次">
+      </div>
+      <p id="auth-error" class="auth-error" role="alert"></p>
+      <button id="auth-submit" class="btn btn-primary btn-lg btn-block" type="submit">登录</button>
+      <button id="auth-switch" class="btn btn-ghost btn-block" type="button">还没有账号？注册</button>
+    </form>
+    <p class="note">请记好密码，目前不支持自助找回。</p>
+  </section>
+  <div id="app" hidden>
+    <main class="views">
+      <section class="view" id="view-home" aria-label="概览"></section>
+      <section class="view" id="view-calendar" aria-label="日历"></section>
+      <section class="view" id="view-subs" aria-label="订阅"></section>
+      <section class="view" id="view-settings" aria-label="设置"></section>
+    </main>
+    <nav class="tabbar" id="tabbar" aria-label="主导航"></nav>
+  </div>
+  <div class="toast-host" id="toasts" aria-live="polite"></div>
+  <input type="file" id="import-file" accept=".csv,.xlsx,.txt,.json,text/csv,application/json" hidden>
+  <noscript><p style="padding:24px">订阅管家需要开启 JavaScript 才能使用。</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
