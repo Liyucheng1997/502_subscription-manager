@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect id="background" width="512" height="512" rx="116" fill="#0071e3"/>
-  <g id="mark" fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M384 226A132 132 0 0 0 150 178"/>
-    <path d="M128 286a132 132 0 0 0 234 48"/>
-    <path d="M150 112v66h66"/>
-    <path d="M362 400v-66h-66"/>
-    <circle cx="256" cy="256" r="27" fill="#fff" stroke="none"/>
+  <rect id="background" width="512" height="512" rx="116" fill="#111113"/>
+  <g id="mark">
+    <rect x="124" y="156" width="264" height="246" rx="52" fill="#77777d"/>
+    <rect x="112" y="142" width="288" height="246" rx="56" fill="#fff"/>
+    <g fill="#c9c9cf"><rect x="165" y="108" width="20" height="70" rx="10"/><rect x="219" y="108" width="20" height="70" rx="10"/><rect x="273" y="108" width="20" height="70" rx="10"/><rect x="327" y="108" width="20" height="70" rx="10"/></g>
+    <g fill="#d3d3d8"><circle cx="178" cy="238" r="15"/><circle cx="256" cy="238" r="15"/><circle cx="334" cy="238" r="15"/><circle cx="178" cy="318" r="15"/></g>
+    <rect x="224" y="286" width="64" height="64" rx="18" fill="#d97757"/><rect x="302" y="286" width="64" height="64" rx="18" fill="#1db954"/>
   </g>
 </svg>

@@ -1,8 +1,8 @@
-"""生成 catalog.json：订阅服务目录（名称、颜色、图标、发件域名、识别关键词、管理页、参考套餐）。
+"""生成 catalog.json（订阅服务目录）和 icons/brands/*.svg（品牌图标磁贴）。
 
-图标来自 simple-icons（CC0）。用法：
-    npm pack simple-icons@13 && tar -xzf simple-icons-13.*.tgz
-    python tools/build_catalog.py path/to/package/icons
+图标来自 simple-icons（CC0）、@iconify-json/logos（CC0）和 @lobehub/icons-static-svg（MIT）。用法：
+    npm pack simple-icons@13 @iconify-json/logos @lobehub/icons-static-svg   # 分别解压
+    python tools/build_catalog.py <simple-icons/icons> <logos/icons.json> <lobehub/icons>
 """
 import json
 from pathlib import Path
@@ -85,6 +85,7 @@ S = {
     'expressvpn': ('ExpressVPN', 'work', '#c02b2f', 'expressvpn', ['expressvpn.com'], ['expressvpn'], 'https://www.expressvpn.com/subscriptions', []),
     'surfshark': ('Surfshark', 'work', '#14817a', 'surfshark', ['surfshark.com'], ['surfshark'], 'https://my.surfshark.com/', []),
     'proton': ('Proton', 'work', '#6d4aff', 'proton', ['proton.me', 'protonmail.com'], ['proton ag', 'protonmail', 'protonvpn', 'proton mail', 'proton unlimited'], 'https://account.proton.me/', []),
+    'ticktick': ('滴答清单', 'work', '#4772fa', 'ticktick', ['ticktick.com', 'dida365.com'], ['滴答清单', 'ticktick', 'dida365'], 'https://dida365.com/webapp/#settings/premium', []),
     # 影音娱乐
     'netflix': ('Netflix', 'media', '#d30813', 'netflix', ['netflix.com'], ['netflix'], 'https://www.netflix.com/account', []),
     'disneyplus': ('Disney+', 'media', '#0e47ba', '', ['disneyplus.com', 'disneyplusmail.com'], ['disney+', 'disney plus', 'disneyplus'], 'https://www.disneyplus.com/account', []),
@@ -137,15 +138,49 @@ S = {
 }
 CATEGORIES = {'ai': 'AI', 'dev': '开发与云', 'work': '效率软件', 'media': '影音娱乐', 'telecom': '通信', 'life': '生活', 'other': '其他'}
 
+# 默认是品牌色底 + 白色图形；这里列出需要彩色或反色的：key: (来源:图标, 底色, 单色图形的颜色)
+TILES = {
+    'google-ai': ('lobe:gemini-color', '#fff'), 'cursor': ('lobe:cursor', '#111', '#fff'), 'midjourney': ('lobe:midjourney', '#fff', '#111'),
+    'perplexity': ('lobe:perplexity-color', '#fff'), 'runway': ('lobe:runway', '#111', '#fff'), 'grok': ('lobe:grok', '#111', '#fff'), 'openrouter': ('lobe:openrouter', '#fff', '#6467f2'),
+    'windsurf': ('lobe:windsurf', '#0b7a6b', '#fff'), 'kimi': ('lobe:kimi', '#111', '#fff'), 'zhipu': ('lobe:zhipu-color', '#fff'), 'minimax': ('lobe:minimax-color', '#fff'), 'manus': ('lobe:manus', '#fff', '#111'),
+    'lovable': ('lobe:lovable-color', '#fff'), 'elevenlabs': ('lobe:elevenlabs', '#fff', '#111'), 'huggingface': ('lobe:huggingface-color', '#fff'),
+    'tencentcloud': ('lobe:tencentcloud-color', '#fff'), 'aliyun': ('lobe:alibabacloud-color', '#fff'), 'cloudflare': ('lobe:cloudflare-color', '#fff'),
+    'figma': ('logos:figma', '#1e1e1e'), 'notion': ('logos:notion-icon', '#fff'), 'slack': ('logos:slack-icon', '#fff'), 'microsoft365': ('logos:microsoft-icon', '#fff'),
+    'googleone': ('logos:google-one', '#fff'), 'workspace': ('logos:google-icon', '#fff'), 'googlecloud': ('logos:google-cloud', '#fff'), 'netflix': ('logos:netflix-icon', '#111'),
+    'obsidian': ('logos:obsidian-icon', '#1e1e1e'), 'spotify': ('si:spotify', '#121212', '#1ed760'), 'youtube': ('si:youtube', '#fff', '#f00'), 'aws': ('si:amazonwebservices', '#232f3e', '#ff9900'),
+    'icloud': ('si:icloud', '#fff', '#3693f3'), 'crunchyroll': ('si:crunchyroll', '#fff', '#f47521'), 'patreon': ('si:patreon', '#fff', '#111'), 'supabase': ('si:supabase', '#1c1c1c', '#3ecf8e'),
+}
+
+
+def tile(source, bg, fg, folders):
+    """拼成一张带底色的方形 SVG，圆角交给 CSS。"""
+    simple, logos, lobe = folders
+    kind, name = source.split(':')
+    if kind == 'logos':
+        icon = logos['icons'][name]
+        box, body = f"0 0 {icon.get('width', logos.get('width', 256))} {icon.get('height', logos.get('height', 256))}", icon['body']
+    else:
+        text = ((simple if kind == 'si' else lobe) / f'{name}.svg').read_text(encoding='utf-8')
+        box, body = re.search(r'viewBox="([^"]+)"', text)[1], re.search(r'<svg[^>]*>(.*)</svg>', text, re.S)[1]
+        body = re.sub(r'<title>.*?</title>', '', body)
+    paint = f' fill="{fg}" color="{fg}"' if fg else ''
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 48 48"><path fill="{bg}" d="M0 0h48v48H0z"/>'
+            f'<svg x="11" y="11" width="26" height="26" viewBox="{box}"{paint}>{body}</svg></svg>')
+
+
 if __name__ == '__main__':
     root = Path(__file__).resolve().parent.parent
-    icons = Path(sys.argv[1])
+    folders = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text(encoding='utf-8')), Path(sys.argv[3])
+    brands = root / 'icons/brands'
+    brands.mkdir(exist_ok=True)
     out = {}
     for key, (name, cat, color, slug, domains, words, url, plans, *flag) in S.items():
         item = dict(name=name, cat=cat, color=color, domains=domains, words=words, url=url,
                     plans=[dict(name=n, amount=round(a * 100), currency=c, unit=u) for n, a, c, u in plans])
-        if slug:
-            item['icon'] = re.search(r'<path d="([^"]+)"', (icons / f'{slug}.svg').read_text(encoding='utf-8'))[1]
+        source, bg, *fg = TILES.get(key) or ((f'si:{slug}', color, '#fff') if slug else ('', ''))
+        if source:
+            item['icon'] = True
+            (brands / f'{key}.svg').write_text(tile(source, bg, fg[0] if fg else '', folders), encoding='utf-8', newline='\n')
         if flag:
             item[flag[0]] = True
         out[key] = item

@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cycles
-from recognize import html_text, minor, pick_amount, recognize_mail, recognize_note, recognize_paste
+from recognize import minor, pick_amount, recognize_mail, recognize_note, recognize_paste
 
 DAY = date(2026, 12, 5)
 ANTHROPIC = '"Anthropic, PBC" <invoice+statements@mail.anthropic.com>'
@@ -97,9 +97,6 @@ iCloud+\niCloud+ with 200 GB (Monthly)\nRenews January 5, 2027\n€2,99\nSubtota
 
     def test_paste_whole_receipt(self):
         self.one(recognize_paste(STRIPE, DAY), vendor='claude', plan='Max 5x', amount=2440, date=DAY)
-
-    def test_html(self):
-        self.assertEqual(html_text('<style>x{}</style><table><tr><td>Total</td><td>$20.00</td></tr></table>&nbsp;<p>Paid</p>'), 'Total $20.00\nPaid')
 
 
 if __name__ == '__main__':

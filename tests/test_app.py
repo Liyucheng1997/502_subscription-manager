@@ -1,6 +1,4 @@
 from datetime import date, timedelta
-from email.message import EmailMessage
-from email.utils import format_datetime
 from datetime import datetime, timezone
 import http.client
 from http.server import ThreadingHTTPServer
@@ -11,9 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
-import time
 import unittest
-from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -22,58 +18,12 @@ os.environ['SUB_DB'] = str(Path(TMP.name) / 'test.sqlite3')
 import billfile
 import cycles
 import jobs
-import mailbox
 import push
 import server
 import store
 from recognize import event
 
 TODAY = datetime.now(timezone.utc).date()
-
-
-class FakeImap:
-    """按 imaplib 的返回格式模拟一个 Gmail 邮箱。"""
-    def __init__(self, mails):
-        self.mails = mails  # uid -> bytes
-
-    def list(self):
-        return 'OK', [b'(\\HasNoChildren) "/" "INBOX"', b'(\\All \\HasNoChildren) "/" "[Gmail]/&YkBnCZCuTvY-"']
-
-    def select(self, name, readonly=False):
-        assert readonly and name == '"[Gmail]/&YkBnCZCuTvY-"'
-        return 'OK', [b'9']
-
-    def response(self, code):
-        return code, [b'77']
-
-    def uid(self, command, *args):
-        if command == 'SEARCH':
-            floor = int(args[1].split()[1].split(':')[0]) if args[1].startswith('UID') else 0
-            uids = [u for u in self.mails if u >= floor] or [max(self.mails)]
-            return 'OK', [' '.join(map(str, uids)).encode()]
-        rows = []
-        for u in map(int, args[0].split(',')):
-            raw = self.mails[u]
-            rows += [(b'%d (UID %d BODY[] {%d}' % (u, u, len(raw)), raw.split(b'\n\n')[0] if 'HEADER' in args[1] else raw), b')']
-        return 'OK', rows
-
-    def logout(self):
-        pass
-
-
-def mail(sender, subject, body, day, ident):
-    m = EmailMessage()
-    m['From'], m['Subject'], m['Message-ID'] = sender, subject, f'<{ident}@x>'
-    m['Date'] = format_datetime(datetime(day.year, day.month, day.day, 12, tzinfo=timezone.utc))
-    m.set_content(body)
-    m.add_alternative(f'<html><body>{"".join(f"<p>{line}</p>" for line in body.splitlines())}</body></html>', subtype='html')
-    return m.as_bytes()
-
-
-def claude_receipt(day, amount='$20.00', plan='Claude Pro'):
-    end = cycles.add_months(day, 1)
-    return mail('"Anthropic, PBC" <invoice+statements@mail.anthropic.com>', 'Your receipt from Anthropic, PBC #1',
-                f'Receipt from Anthropic, PBC\nPaid {day:%B %d, %Y}\n{day:%b %d, %Y} – {end:%b %d, %Y}\n{plan}\n{amount}\nTotal {amount}\nAmount paid {amount}', day, f'c{day}')
 
 
 class AppTest(unittest.TestCase):
@@ -246,41 +196,6 @@ class AppTest(unittest.TestCase):
         sub = self.data()['subs'][0]
         self.assertEqual((sub['trial_end'], self.data()['charges']), ((TODAY + timedelta(days=7)).isoformat(), []))
 
-    # ── 邮箱扫描 ──
-    def test_mailbox_scan(self):
-        days = [cycles.add_months(TODAY - timedelta(days=3), -i) for i in (2, 1, 0)]
-        mails = {i + 1: claude_receipt(day) for i, day in enumerate(days)}
-        mails[4] = mail('Bob <bob@example.com>', 'lunch', 'You owe me $20', TODAY, 'bob')
-        box = FakeImap(mails)
-        with mock.patch.object(mailbox, 'login', return_value=box):
-            status, data = self.call('mailbox/add', dict(email='me@gmail.com', password='abcd efgh ijkl mnop'))
-            self.assertEqual(status, 200, data)
-            for _ in range(100):
-                data = self.data()
-                if data['mailboxes'][0]['scanned']:
-                    break
-                time.sleep(0.05)
-            self.assertEqual((len(data['subs']), len(data['charges']), data['mailboxes'][0]['error']), (1, 3, ''))
-            self.assertEqual(data['subs'][0]['account'], 'me@gmail.com')
-            self.assertNotIn('secret', json.dumps(data))
-            # 增量扫描，没有新邮件时不重复
-            box_id = data['mailboxes'][0]['id']
-            mailbox.scan(box_id)
-            self.assertEqual(len(self.data()['charges']), 3)
-            with store.connect() as db:
-                row = db.execute('SELECT * FROM mailboxes WHERE id=?', (box_id,)).fetchone()
-                self.assertNotIn(b'abcdefgh', row['secret'])
-                self.assertEqual(store.unseal(row['secret'], self.uid), 'abcdefghijklmnop')
-                with self.assertRaises(Exception):
-                    store.unseal(row['secret'], self.uid + 1)
-        with mock.patch.object(mailbox, 'login', side_effect=mailbox.LoginFailed('bad')):
-            mailbox.scan(box_id)
-        data = self.data()
-        self.assertIn('授权码已失效', data['mailboxes'][0]['error'])
-        self.assertEqual([n['kind'] for n in data['notices']], ['mailbox'])
-        self.assertEqual(self.call('mailbox/add', dict(email='x@evil.example', password='12345678', host='127.0.0.1'))[0], 400)
-        self.assertEqual(self.call('mailbox/add', dict(email='x@hotmail.com', password='12345678'))[0], 400)
-
     # ── 账单、粘贴、手机转发 ──
     def test_bill_import(self):
         rows = ['支付宝账单明细', '起始时间：x', '交易时间,交易分类,交易对方,商品说明,收/支,金额,交易状态']
@@ -317,12 +232,6 @@ class AppTest(unittest.TestCase):
         self.assertEqual((status, out['recognized']), (200, 1))
         self.assertEqual(self.call('ingest', raw=b'x', headers={**auth, 'Authorization': 'Bearer ' + 'a' * 32})[0], 401)
         self.assertEqual(self.data()['suggestions'][0]['vendor'], 'spotify')
-        body = dict(id='g1', to='Me <me@gmail.com>', date=TODAY.isoformat() + 'T08:00:00Z', subject='Your receipt from Cursor #1', text='Receipt\nCursor Pro\n$20.00 per month\nAmount paid $20.00')
-        body['from'] = 'Cursor <billing@cursor.com>'
-        for _ in range(2):
-            self.call('ingest', body, headers={**auth, 'Content-Type': 'application/json'})
-        data = self.data()
-        self.assertEqual([(s['vendor'], s['account']) for s in data['subs']], [('cursor', 'me@gmail.com')])
         _, out = self.call('paste', dict(text='支付宝自动扣款成功 爱奇艺连续包月会员 扣款金额 25.00元'))
         self.assertEqual((out['recognized'], out['names'][0].split()[0]), (1, '爱奇艺'))
         self.assertEqual(self.call('paste', dict(text='今天天气不错'))[1]['recognized'], 0)

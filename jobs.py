@@ -1,4 +1,4 @@
-"""后台任务：定时扫描邮箱、更新汇率、发送扣费提醒。"""
+"""后台任务：更新汇率、发送扣费提醒。"""
 from datetime import datetime, timedelta, timezone
 import os
 import threading
@@ -7,11 +7,9 @@ import urllib.request
 from xml.etree import ElementTree
 
 import cycles
-import mailbox
 import push
 import store
 
-SCAN_EVERY = 3 * 3600
 ECB = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml'
 ORIGIN = os.environ.get('SUB_ORIGIN', 'http://127.0.0.1:4982')
 
@@ -114,11 +112,7 @@ def notify(user):
 def tick(state):
     now = time.time()
     with store.connect() as db:
-        due = [r['id'] for r in db.execute('SELECT id FROM mailboxes WHERE attempted<?', (int(now) - SCAN_EVERY,))]
         checked = store.meta(db, 'rates_checked', 0)
-    for mailbox_id in due:
-        if mailbox_id not in mailbox.progress:
-            mailbox.start(mailbox_id)
     if now - checked > 12 * 3600 and now - state.get('rates', 0) > 1800:
         state['rates'] = now
         refresh_rates()

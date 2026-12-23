@@ -1,7 +1,5 @@
 """订阅管家：HTTP 接口与账号。"""
 import base64
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 import hashlib
 import hmac
 from http.cookies import SimpleCookie
@@ -19,10 +17,9 @@ from zoneinfo import ZoneInfo
 
 import billfile
 import jobs
-import mailbox
 import push
 import store
-from recognize import CATALOG, recognize_mail, recognize_note, recognize_paste
+from recognize import CATALOG, recognize_note, recognize_paste
 
 ROOT = Path(__file__).resolve().parent
 ORIGIN = os.environ.get('SUB_ORIGIN', 'http://127.0.0.1:4982')
@@ -30,8 +27,8 @@ SECURE = ORIGIN.startswith('https://')
 COOKIE = '__Host-sub_session' if SECURE else 'sub_session'
 SESSION_SECONDS = 90 * 86400
 AUTH_SLOTS = threading.BoundedSemaphore(4)
-STATIC = re.compile(r'index\.html|sw\.js|manifest\.webmanifest|catalog\.json|js/[\w-]+\.js|css/[\w-]+\.css|icons/[\w-]+\.png')
-MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png',
+STATIC = re.compile(r'index\.html|sw\.js|manifest\.webmanifest|catalog\.json|js/[\w-]+\.js|css/[\w-]+\.css|icons/[\w-]+\.png|icons/brands/[\w-]+\.svg')
+MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml',
         '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json'}
 INLINE = re.search(r'<script>(.*?)</script>', (ROOT / 'index.html').read_text(encoding='utf-8'), re.S)[1]
 CSP = f"default-src 'self'; script-src 'self' 'sha256-{base64.b64encode(hashlib.sha256(INLINE.encode()).digest()).decode()}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -105,8 +102,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def state(self, db, uid, **extra):
         body = store.snapshot(db, uid)
-        for box in body['mailboxes']:
-            box['progress'] = mailbox.progress.get(box['id'])
         db.commit()
         self.reply(200, {**body, **extra})
 
@@ -139,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {'error': '页面不存在'})
         raw = file.read_bytes().replace(b'\r\n', b'\n') if file.suffix == '.html' else file.read_bytes()
         tag = '"' + hashlib.sha256(raw).hexdigest()[:20] + '"'
-        headers = [('Cache-Control', 'no-cache'), ('ETag', tag), ('Referrer-Policy', 'same-origin'), ('Content-Security-Policy', CSP)]
+        headers = [('Cache-Control', 'public, max-age=2592000' if file.suffix == '.svg' else 'no-cache'), ('ETag', tag), ('Referrer-Policy', 'same-origin'), ('Content-Security-Policy', CSP)]
         if tag in self.headers.get('If-None-Match', ''):
             return self.send(304, b'', MIME[file.suffix], headers)
         self.send(200, raw, MIME[file.suffix], headers)
@@ -344,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
         db.execute('BEGIN IMMEDIATE')
         sub = self.own_sub(db, user, body)
         db.execute('DELETE FROM subs WHERE id=?', (sub['id'],))
-        if sub['source'] != 'manual' or db.execute('SELECT 1 FROM mailboxes WHERE user_id=?', (user['id'],)).fetchone():
+        if sub['source'] != 'manual':
             db.execute('INSERT OR IGNORE INTO ignored VALUES (?,?)', (user['id'], store.bucket(sub) if store.SERVICES.get(sub['vendor'], {}).get('multi') else store.ignore_key(sub['vendor'], sub['account'])))
         self.state(db, user['id'])
 
@@ -378,46 +373,6 @@ class Handler(BaseHTTPRequestHandler):
         self.state(db, user['id'])
 
     # ── 自动识别 ──
-    def add_mailbox(self, db, user, body):
-        email = str(body.get('email') or '').strip().lower()
-        password = re.sub(r'\s', '', str(body.get('password') or ''))
-        if not re.fullmatch(r'[^@\s"\\]{1,64}@[a-z0-9.-]{3,190}', email) or not 4 <= len(password) <= 128:
-            raise Problem(400, '请填写邮箱地址和授权码')
-        domain = email.partition('@')[2]
-        if domain.partition('.')[0] in ('outlook', 'hotmail', 'live', 'msn'):
-            raise Problem(400, '微软邮箱已停用授权码登录。可以在 Outlook 里设置自动转发到 Gmail 或 QQ 邮箱，再连接那个邮箱')
-        host = mailbox.HOST_OF.get(domain) or body.get('host')
-        if host not in mailbox.HOSTS:
-            raise Problem(400, '请选择这个邮箱由哪家服务商提供')
-        self.limit(db, f"mailbox:{user['id']}", 15, 900)
-        if db.execute('SELECT count(*) FROM mailboxes WHERE user_id=? AND email<>?', (user['id'], email)).fetchone()[0] >= 6:
-            raise Problem(400, '最多连接 6 个邮箱')
-        db.commit()
-        try:
-            mailbox.login(host, email, password).logout()
-        except (mailbox.LoginFailed, ConnectionError) as exc:
-            raise Problem(400, str(exc)) from None
-        db.execute('INSERT INTO mailboxes(user_id,email,host,secret,attempted) VALUES (?,?,?,?,?) ON CONFLICT(user_id,email) DO UPDATE SET host=excluded.host, secret=excluded.secret, error=\'\'', (
-            user['id'], email, host, store.seal(password, user['id']), int(time.time())))
-        db.commit()
-        self.start_scan(db.execute('SELECT id FROM mailboxes WHERE user_id=? AND email=?', (user['id'], email)).fetchone()[0])
-        self.state(db, user['id'])
-
-    def start_scan(self, mailbox_id):
-        if mailbox_id not in mailbox.progress:
-            mailbox.start(mailbox_id)
-            time.sleep(0.05)  # 让进度先登记，前端立刻看到“扫描中”
-
-    def scan_now(self, db, user, body):
-        self.limit(db, f"scan:{user['id']}", 20, 3600)
-        for row in db.execute('SELECT id FROM mailboxes WHERE user_id=?', (user['id'],)).fetchall():
-            self.start_scan(row['id'])
-        self.state(db, user['id'])
-
-    def remove_mailbox(self, db, user, body):
-        db.execute('DELETE FROM mailboxes WHERE id=? AND user_id=?', (body.get('id') if type(body.get('id')) is int else 0, user['id']))
-        self.state(db, user['id'])
-
     def digest_events(self, db, uid, events, source, key=''):
         """入库并汇总给前端看的结果。"""
         db.execute('BEGIN IMMEDIATE')
@@ -488,27 +443,24 @@ class Handler(BaseHTTPRequestHandler):
         self.state(db, user['id'], restored=added)
 
     def ingest(self):
-        """给手机自动化、Google 脚本用的写入口：只能写入，读不到任何数据。"""
+        """给手机自动化用的写入口：只能写入，读不到任何数据。"""
         token = re.fullmatch(r'Bearer\s+([A-Za-z0-9_-]{32})', self.headers.get('Authorization', ''))
         with store.connect() as db:
             user = token and db.execute('SELECT * FROM users WHERE ingest_token=?', (token[1],)).fetchone()
             if not user:
                 raise Problem(401, '密钥无效')
             self.limit(db, f"ingest:{user['id']}", 1200, 3600)
-            raw = self.raw_body(3 * 1024 * 1024).decode('utf-8', 'replace')
+            raw = self.raw_body(64 * 1024).decode('utf-8', 'replace')
             try:
                 body = json.loads(raw) if self.headers.get_content_type() == 'application/json' else {'text': raw}
-                items = body.get('mails') if isinstance(body.get('mails'), list) else [body]
-                assert len(items) <= 60 and all(isinstance(i, dict) for i in items)
-            except (ValueError, AttributeError, AssertionError):
+                text, title = str(body.get('text') or ''), str(body.get('title') or '')
+            except (ValueError, AttributeError):
                 raise Problem(400, '请求格式错误') from None
-            settings, count, names = store.settings_of(user), 0, []
-            for source, key, events in sorted((read_item(i, settings) for i in items), key=lambda x: x[2][0]['date'] if x[2] else datetime.max.date()):
-                if events:
-                    count += len(events)
-                    names += self.digest_events(db, user['id'], events, source, key)
-                    db.commit()
-        self.reply(200, {'recognized': count, 'names': list(dict.fromkeys(names))})
+            today = store.today_of(db, user['id'])
+            events = recognize_note(text, today, title)
+            names = self.digest_events(db, user['id'], events, 'note', 'note:' + digest(f'{today}{title}{text}')[:24]) if events else []
+            db.commit()
+        self.reply(200, {'recognized': len(events), 'names': names})
 
     # ── 推送 ──
     def push_subscribe(self, db, user, body):
@@ -538,26 +490,9 @@ class Handler(BaseHTTPRequestHandler):
         '/api/logout': logout, '/api/change-password': change_password, '/api/settings': save_settings, '/api/rotate': rotate,
         '/api/subs/save': save_sub, '/api/subs/stop': stop_sub, '/api/subs/resume': resume_sub, '/api/subs/delete': delete_sub, '/api/subs/seen': seen,
         '/api/charges/delete': delete_charge, '/api/suggest/accept': accept, '/api/suggest/ignore': ignore, '/api/notices/dismiss': dismiss,
-        '/api/mailbox/add': add_mailbox, '/api/mailbox/scan': scan_now, '/api/mailbox/delete': remove_mailbox, '/api/paste': paste,
+        '/api/paste': paste,
         '/api/push/subscribe': push_subscribe, '/api/push/unsubscribe': push_unsubscribe, '/api/push/test': push_test,
     }
-
-
-def read_item(body, settings):
-    """手机或脚本送来的一条内容 → (来源, 去重键, 事件)。"""
-    get = lambda key: str(body.get(key) or '')
-    zone = ZoneInfo(settings['tz'])
-    if get('from') and get('subject'):
-        try:
-            stamp = parsedate_to_datetime(get('date')) if ',' in get('date') else datetime.fromisoformat(get('date').replace('Z', '+00:00'))
-            stamp = stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
-        except ValueError:
-            stamp = datetime.now(timezone.utc)
-        account = re.search(r'[^\s<>",;]+@[^\s<>",;]+', get('to'))
-        events = recognize_mail(get('from'), get('subject'), get('text'), stamp.astimezone(zone).date(), account[0].lower() if account else '')
-        return 'mail', 'mail:' + digest(get('id') or get('from') + get('subject') + get('date'))[:24], events
-    today = store.local_now(settings).date()
-    return 'note', 'note:' + digest(f"{today}{get('title')}{get('text')}")[:24], recognize_note(get('text'), today, get('title'))
 
 
 def valid_zone(value):
@@ -569,6 +504,5 @@ def valid_zone(value):
 
 if __name__ == '__main__':
     store.init_db()
-    store._key()  # 生产环境缺密钥时直接启动失败
     jobs.run()
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', '4982'))), Handler).serve_forever()

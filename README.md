@@ -2,29 +2,16 @@
 
 把各处按月、按年付费的订阅收在一起：哪天扣、扣多少、用哪个账号开的。访问 https://subscription.liyucheng.me ，注册账号即可使用，手机上可以添加到主屏幕。
 
-## 自动识别
+## 使用
 
-所有来源走同一套识别规则（`recognize.py`，中、英、意等多语言），认出商家、套餐、金额、周期和下次扣费日，再合并到对应的订阅。
+- **日历**：每个扣费日显示服务图标，左右滑动翻月，点某天看当天明细；顶部是当月合计，已扣的图标变淡。
+- **添加**：名称、金额、周期、下次扣费日，一屏填完，备注可不填。116 个常见服务点图标即可带出名称、图标和分类。选了按月付、日期却在几个月后时会提醒核对。
+- **统计**：每月平均、近 12 个月花费、各分类占比，外币按欧洲央行汇率折算。
+- **提醒**：手机推送，或把扣费日订阅到系统日历。
 
-| 来源 | 做法 |
-| --- | --- |
-| 邮箱（主力） | IMAP 只读连接 Gmail、QQ、163、iCloud 等，首次扫描近 14 个月，之后每 3 小时增量扫描 |
-| Google 脚本 | 在自己的 Google 账号里运行，把 Gmail 收据推过来，本站拿不到密码 |
-| 账单文件 | 支付宝、微信、PayPal、银行的 CSV / XLSX，只留下认识的服务和规律扣款 |
-| 手机通知 | iPhone 快捷指令或安卓 MacroDroid 把扣费短信、通知发到 `/api/ingest` |
-| 粘贴、分享 | 粘贴收据或短信；安卓可以从其他应用直接分享过来 |
+设置里的「批量录入」可以从支付宝、微信、PayPal、银行账单（CSV / XLSX）、粘贴的收据、手机转发的扣费通知里找订阅，识别规则在 `recognize.py` 和 `billfile.py`。认识的服务直接归入订阅，不认识的商家规律扣款三次后列为“可能是订阅”等待确认。
 
-- 目录里的 115 个服务，收据里写明周期或有规律地扣过费，就自动建订阅；不认识的商家至少规律扣款三次，列为“可能是订阅”等待确认。
-- 一次性充值、API 额度、退款、营销邮件不算订阅。
-- 同一笔扣费的发票、收据、银行短信会合并；同一服务的两个账号会分开。
-- 涨价、取消、扣款失败、该来的收据没来，都会在概览里提示并推送。
-- 到了日子没有收据的，先按预计金额记账，收据到了再替换。
-
-增加服务：编辑 `tools/build_catalog.py` 里的列表，重新生成 `catalog.json`。
-
-## 隐私
-
-授权码用 AES-256-GCM 加密后存入数据库，密钥在服务器的 `/etc/subscription.env`，与数据库分开。邮件原文识别后即丢弃，只保存商家、金额、日期等字段。只允许连接 `mailbox.py` 里列出的邮箱服务器，并校验证书。
+增加服务或图标：编辑 `tools/build_catalog.py`，重新生成 `catalog.json` 和 `icons/brands/`。
 
 ## 本地运行
 
@@ -38,7 +25,7 @@ node --test tests/calc.test.mjs
 python tests/ui_smoke.py    # 手机界面走查，需要 playwright，截图在 test-results/
 ```
 
-环境变量：`PORT`、`SUB_ORIGIN`（必须与浏览器访问地址一致）、`SUB_DB`、`SUB_SECRET`（生产环境必填，至少 32 位）。
+环境变量：`PORT`、`SUB_ORIGIN`（必须与浏览器访问地址一致）、`SUB_DB`。
 
 ## 生产部署
 
@@ -51,6 +38,6 @@ sudo systemctl status subscription
 sudo journalctl -u subscription -n 100
 ```
 
-备份时用 SQLite backup API，并同时备份 `/etc/subscription.env`，缺了它已保存的授权码无法解密。
+备份时用 SQLite backup API，不要直接复制正在写入的数据库文件。
 
-品牌图标来自 [Simple Icons](https://simpleicons.org)（CC0），界面图标来自 [Lucide](https://lucide.dev)（ISC）。汇率来自欧洲央行。
+品牌图标来自 [Simple Icons](https://simpleicons.org)（CC0）、[SVG Logos](https://github.com/gilbarbara/logos)（CC0）和 [LobeHub Icons](https://github.com/lobehub/lobe-icons)（MIT），界面图标来自 [Lucide](https://lucide.dev)（ISC）。汇率来自欧洲央行。

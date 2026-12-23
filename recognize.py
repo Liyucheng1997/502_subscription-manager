@@ -2,7 +2,6 @@
 from datetime import date, timedelta
 from email.utils import parseaddr
 from html import unescape
-from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -154,7 +153,6 @@ MARKETING = re.compile(r'\d+ ?% ?(?:off|discount)|save \d|sconto|折扣|优惠�
 ONE_OFF = re.compile(r'one-?time|credit (?:purchase|grant|top)|(?:api|prepaid|usage|extra) credits?|credits? (?:purchase|added)|top-?up|extra usage|auto-?recharge|gift card|充值|额度|ricarica|credito prepagato', I)
 PRORATED = re.compile(r'unused time|remaining time on|prorat|按比例', I)
 SUB_WORD = re.compile(r'subscription|membership|auto-?renew|自动续[费订]|连续包|订阅|会员|abbonamento|rinnovo automatico|abonnement', I)
-SUBJECT_FILTER = re.compile('|'.join(rx.pattern for rx in (FAILED, CANCEL, REFUND, UPCOMING, TRIAL, PAID_SUBJECT, SUB_SUBJECT)), I)
 
 # 代收平台：发件人不是真正的商家
 CHANNELS = {'apple.com': 'apple', 'google.com': 'google', 'paypal.com': 'paypal', 'paypal.it': 'paypal', 'paypal.cn': 'paypal', 'paypal.co.uk': 'paypal',
@@ -172,46 +170,10 @@ PLAN_LINE = re.compile(r'^[^\n]{0,30}\b(?:pro\+?|plus|premium|basic|standard|fam
 DOMAIN_NAME = re.compile(r'\b(?!www\.)([a-z0-9][a-z0-9-]{1,50}\.(?:com|net|org|me|io|dev|app|ai|it|eu|fr|de|es|co|cn|xyz|top|site|online|store|shop|info|tech|cc|tv|us|uk|cloud|page|blog))\b', I)
 
 
-class _Text(HTMLParser):
-    BLOCK = set('p div tr table li br h1 h2 h3 h4 h5 h6 section article header footer ul ol hr'.split())
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.out, self.skip = [], 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ('style', 'script', 'title'):
-            self.skip += 1
-        elif tag in self.BLOCK:
-            self.out.append('\n')
-        elif tag in ('td', 'th'):
-            self.out.append(' ')
-
-    def handle_endtag(self, tag):
-        if tag in ('style', 'script', 'title'):
-            self.skip = max(0, self.skip - 1)
-        elif tag in self.BLOCK:
-            self.out.append('\n')
-
-    def handle_data(self, data):
-        if not self.skip:
-            self.out.append(re.sub(r'\s+', ' ', data))
-
-
 def clean(text):
     text = re.sub(r'[\u200b-\u200f\u2060\ufeff\u034f\u00ad\u2007]', '', unescape(text))
     text = re.sub(r'[ \t\r\u3000]+', ' ', text)
     return re.sub(r'\n[ \n]*', '\n', re.sub(r' *\n *', '\n', text)).strip()
-
-
-def html_text(source):
-    parser = _Text()
-    try:
-        parser.feed(source)
-        parser.close()
-    except Exception:
-        return clean(re.sub(r'<[^>]+>', ' ', source))
-    return clean(''.join(parser.out))
 
 
 # ── 商家 ────────────────────────────────────────────────

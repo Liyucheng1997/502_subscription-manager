@@ -1,6 +1,5 @@
 """SQLite 存储，以及把识别到的扣费合并进订阅的规则。"""
 from datetime import date, datetime, timedelta
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,8 +8,6 @@ import secrets
 import sqlite3
 import time
 from zoneinfo import ZoneInfo
-
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import cycles
 from recognize import SERVICES, vendor_key
@@ -61,10 +58,6 @@ def init_db():
         CREATE TABLE IF NOT EXISTS notices (
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), sub_id TEXT REFERENCES subs(id) ON DELETE CASCADE,
             kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL, pushed INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS mailboxes (
-            id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), email TEXT NOT NULL, host TEXT NOT NULL, secret BLOB NOT NULL,
-            state TEXT NOT NULL DEFAULT '{}', scanned INTEGER NOT NULL DEFAULT 0, attempted INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0,
-            error TEXT NOT NULL DEFAULT '', UNIQUE(user_id, email));
         CREATE TABLE IF NOT EXISTS push (
             endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), session TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -78,25 +71,6 @@ def meta(db, key, default=None):
 
 def set_meta(db, key, value):
     db.execute('INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps(value)))
-
-
-# ── 邮箱授权码加密：密钥在环境变量里，和数据库分开存放 ──────────────────
-def _key():
-    secret = os.environ.get('SUB_SECRET', '')
-    if len(secret) < 32:
-        if os.environ.get('SUB_ORIGIN', '').startswith('https://'):
-            raise RuntimeError('SUB_SECRET 未配置')
-        secret = 'local-development-only-secret-value'
-    return hashlib.sha256(secret.encode()).digest()
-
-
-def seal(text, owner):
-    nonce = secrets.token_bytes(12)
-    return nonce + AESGCM(_key()).encrypt(nonce, text.encode(), str(owner).encode())
-
-
-def unseal(blob, owner):
-    return AESGCM(_key()).decrypt(blob[:12], blob[12:], str(owner).encode()).decode()
 
 
 # ── 设置与时间 ────────────────────────────────────────────
@@ -384,10 +358,8 @@ def settle(db, uid):
 def roll(db, uid):
     """日子到了但没收到凭证的，先按预计金额记一笔；凭证到了再替换。"""
     today = today_of(db, uid)
-    has_mail = db.execute("SELECT 1 FROM mailboxes WHERE user_id=? AND error='' AND scanned>?", (uid, int(time.time()) - 3 * 86400)).fetchone()
     for sub in db.execute("SELECT * FROM subs WHERE user_id=? AND rolled<?", (uid, today.isoformat())).fetchall():
-        tracked = sub['source'] == 'mail'
-        until = today - timedelta(days=3 if tracked else 0)
+        until = today
         if sub['ends']:
             until = min(until, d(sub['ends']) - timedelta(days=1))
         start = d(sub['rolled']) + timedelta(days=1)
@@ -401,12 +373,6 @@ def roll(db, uid):
                 continue
             add_charge(db, uid, sub['id'], {**dict(sub), 'date': day, 'prorated': 0}, 'estimate')
         update_sub(db, sub['id'], rolled=until.isoformat(), **({'trial_end': None} if sub['trial_end'] and d(sub['trial_end']) <= until else {}))
-        if tracked and has_mail and sub['status'] == 'active' and not sub['trial_end']:
-            last = db.execute("SELECT max(date) FROM charges WHERE sub_id=? AND source<>'estimate'", (sub['id'],)).fetchone()[0]
-            if last:
-                gone, due = lapsed(sub, d(last), today)
-                if gone and first_time(db, uid, f"missing:{sub['id']}:{due}"):
-                    notice(db, uid, sub['id'], 'missing', f'{label(sub)} 还在续费吗？', f'没有收到 {due.month}月{due.day}日 前后的扣费邮件')
 
 
 def suggestions(db, uid):
@@ -462,7 +428,7 @@ def save_sub(db, uid, body, categories):
     vendor = body.get('vendor') if body.get('vendor') in SERVICES else vendor_key(name)
     if not vendor:
         raise ValueError('请填写名称')
-    fields = dict(vendor=vendor, name=name, plan=clean_text(body, 'plan', 30), amount=amount, currency=currency, unit=body['unit'], every=every, anchor=anchor.isoformat(),
+    fields = dict(vendor=vendor, name=name, plan=clean_text(body, 'plan', 60), amount=amount, currency=currency, unit=body['unit'], every=every, anchor=anchor.isoformat(),
                   trial_end=trial and trial.isoformat(), account=clean_text(body, 'account', 80), payment=clean_text(body, 'payment', 40),
                   category=body['category'], note=clean_text(body, 'note', 500), url=url, fresh=0)
     today = today_of(db, uid)
@@ -504,6 +470,5 @@ def snapshot(db, uid):
         charges=rows('SELECT id,sub_id,amount,currency,date,plan,source,prorated FROM charges WHERE user_id=? AND sub_id IS NOT NULL AND date>=? ORDER BY date DESC', uid, (today - timedelta(days=800)).isoformat()),
         suggestions=suggestions(db, uid),
         notices=rows('SELECT id,sub_id,kind,title,body,created FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 20', uid),
-        mailboxes=rows('SELECT id,email,scanned,found,error FROM mailboxes WHERE user_id=? ORDER BY id', uid),
         ingestToken=user['ingest_token'], calendarToken=user['calendar_token'], pushKey=meta(db, 'vapid', {}).get('public', ''),
         pushCount=db.execute('SELECT count(*) FROM push WHERE user_id=?', (uid,)).fetchone()[0])

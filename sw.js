@@ -1,5 +1,5 @@
 // 有网时取最新版本并更新缓存，没网或网络太慢时用缓存。改动应用文件后把版本号加一。
-const CACHE = 'sub-v1.0.0';
+const CACHE = 'sub-v2.0.0';
 const ASSETS = ['./', './css/app.css', './js/app.js', './js/calc.js', './js/icons.js', './catalog.json', './manifest.webmanifest', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())));
@@ -18,6 +18,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (req.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/cal/')) return;
+  if (url.pathname.startsWith('/icons/brands/')) { // 品牌图标不会变，先用缓存，切换页面时不闪
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); } return res; })));
+    return;
+  }
   const cached = () => caches.match(req, { ignoreSearch: true }).then((r) => r || (req.mode === 'navigate' ? caches.match('./') : undefined));
   const fresh = fetch(req.mode === 'navigate' ? url.href : req, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(url.pathname, copy)); }
